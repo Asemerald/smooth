@@ -8,7 +8,8 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_compose::seam::Line;
+use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Seam, Thumbs};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -119,6 +120,12 @@ pub struct Shown {
     pub cargo: Option<Cargo>,
 }
 
+/// Is it a maximised window that ends at the strip? `list` is what is on the screen, from the front: is it maximised, does
+/// it reach the soft edge. A smaller window lying over that place stays sharp.
+pub fn meets(list: impl IntoIterator<Item = (bool, bool)>) -> bool {
+    list.into_iter().find(|(maximised, reaches)| *maximised || *reaches).is_some_and(|w| w.0)
+}
+
 /// The layers of a screen, from the top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
@@ -149,6 +156,9 @@ pub struct Overlay {
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
     strip_at: Option<Instant>,
+    /// Between a maximised window and the strip.
+    seam: Option<Seam>,
+    root: ContainerVisual,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
@@ -218,6 +228,8 @@ impl Overlay {
             thumbs_for: vec![],
             strip: None,
             strip_at: None,
+            seam: None,
+            root,
             bar: vec![],
             carriers: vec![],
             pop: None,
@@ -277,7 +289,43 @@ impl Overlay {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
+        if let Some(s) = self.seam.take_if(|s| s.stale()) {
+            self.root.Children()?.Remove(&s.visual)?;
+        }
         Ok(())
+    }
+
+    /// The soft edge: `left, top, right, bottom` on the desktop. `None` while nothing is kept free for the bar.
+    pub fn seam_area(&self, st: &State) -> Option<(i32, i32, i32, i32)> {
+        self.strip.as_ref()?;
+        let (m, h) = (&self.m, (layout::STRIP * self.scale).round() as i32 + self.seam_reach(st) as i32);
+        Some(match st.cfg.bar.edge {
+            Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
+            Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
+        })
+    }
+    /// How much of that lies on the window.
+    fn seam_reach(&self, st: &State) -> f32 {
+        (st.cfg.bar.soft_size * self.scale).round()
+    }
+    pub fn blend(&mut self, st: &State, motion: Motion, on: bool) {
+        if on && self.strip.is_some() {
+            // Without it there is a hard line, and nothing else is wrong.
+            if self.seam.is_none() {
+                self.seam = Seam::new(&self.gfx).ok();
+                if let Some(s) = &self.seam {
+                    let _ = self.root.Children().and_then(|c| c.InsertAtBottom(&s.visual));
+                }
+            }
+            if let Some(s) = &self.seam {
+                let (strip, top) = ((layout::STRIP * self.scale).round(), st.cfg.bar.edge == Edge::Top);
+                let y = if top { strip } else { self.m.h as f32 - strip };
+                let _ = s.shape(Line { width: self.m.w as f32, y, strip, reach: self.seam_reach(st), top, scale: self.scale }, st.cfg.bar.soft_spill);
+            }
+        }
+        if let Some(s) = &self.seam {
+            let _ = s.show(if on { st.cfg.bar.soft_strength } else { 0.0 }, if on { motion.popover() * 2 } else { motion.popover() });
+        }
     }
 
     /// Keep maximised windows off the bar.
@@ -984,6 +1032,14 @@ mod tests {
         // If the preview device is lost (`shown == false`), a refresh schedules recovery immediately.
         assert_eq!(plan_thumbs(&a, false, None, &[], t0 + Duration::from_secs(5), delay), ThumbPlan::Wait(t0 + Duration::from_secs(5) + delay));
         assert_eq!(plan_thumbs(&[], false, Some(t0 + delay), &a, t0, delay), ThumbPlan::Clear);
+    }
+    #[test]
+    fn only_a_maximised_window_melts_into_the_bar() {
+        let (maximised, near, far) = ((true, true), (false, true), (false, false));
+        assert!(meets([maximised]) && meets([far, maximised, near]));
+        assert!(!meets([]) && !meets([far, near]));
+        // Something small lies across the edge, in front of it.
+        assert!(!meets([near, maximised]));
     }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {

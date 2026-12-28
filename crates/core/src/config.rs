@@ -193,6 +193,14 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// Only while space is kept: maximised windows melt into the strip of the bar.
+    pub soft_edge: bool,
+    /// How much of the window that takes, in device-independent pixels.
+    pub soft_size: f32,
+    /// How much of the hard line is gone, up to 1.
+    pub soft_strength: f32,
+    /// How much of the window's colours runs into the strip, up to 1.
+    pub soft_spill: f32,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -225,6 +233,9 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const SOFT_SIZE_MIN: f32 = 4.0;
+    pub const SOFT_SIZE_MAX: f32 = 64.0;
+    pub const SOFT_STRENGTH_MIN: f32 = 0.1;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -346,6 +357,10 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
+            soft_edge: true,
+            soft_size: 16.0,
+            soft_strength: 1.0,
+            soft_spill: 0.8,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -457,6 +472,9 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.bar.soft_size = if self.bar.soft_size.is_finite() { self.bar.soft_size.clamp(Bar::SOFT_SIZE_MIN, Bar::SOFT_SIZE_MAX).round() } else { 16.0 };
+        self.bar.soft_strength = if self.bar.soft_strength.is_finite() { self.bar.soft_strength.clamp(Bar::SOFT_STRENGTH_MIN, 1.0) } else { 1.0 };
+        self.bar.soft_spill = if self.bar.soft_spill.is_finite() { self.bar.soft_spill.clamp(0.0, 1.0) } else { 0.8 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -491,6 +509,18 @@ mod tests {
     }
 
     #[test]
+    fn the_soft_edge_stays_within_reason() {
+        let soft = |t: &str| {
+            let b = Config::parse(&format!("[bar]\n{t}")).bar;
+            (b.soft_size, b.soft_strength, b.soft_spill)
+        };
+        assert_eq!(soft(""), (16.0, 1.0, 0.8));
+        assert_eq!(soft("soft_size = 24.0\nsoft_strength = 0.5\nsoft_spill = 0.0"), (24.0, 0.5, 0.0));
+        assert_eq!(soft("soft_size = 900.0\nsoft_strength = 7.0\nsoft_spill = 7.0"), (Bar::SOFT_SIZE_MAX, 1.0, 1.0));
+        assert_eq!(soft("soft_size = -3.0\nsoft_strength = 0.0\nsoft_spill = -1.0"), (Bar::SOFT_SIZE_MIN, Bar::SOFT_STRENGTH_MIN, 0.0));
+        assert_eq!(soft("soft_size = nan\nsoft_strength = nan\nsoft_spill = nan"), (16.0, 1.0, 0.8));
+    }
+    #[test]
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
@@ -498,6 +528,8 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        assert!(Config::parse("[bar]\nreserve_space = true").bar.soft_edge, "on for those who had settings before it");
+        c.bar.soft_edge = false;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);

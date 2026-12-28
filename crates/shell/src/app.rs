@@ -1213,6 +1213,7 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
+        self.blend_all();
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
@@ -1346,7 +1347,7 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
+        wins::FOLLOW.store(c.bar.hide == Hide::Covered || c.bar.soft_edge, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
@@ -1504,6 +1505,7 @@ impl App {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
             self.screens[n].keep_off(&self.st, full);
+            self.blend(n, full);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
@@ -1535,6 +1537,23 @@ impl App {
                 self.after(Tick::Look, 400);
             }
         }
+    }
+    fn blend_all(&mut self) {
+        for n in 0..self.screens.len() {
+            self.blend(n, self.covered.contains(&self.screens[n].m.id));
+        }
+    }
+    /// Let a maximised window melt into the strip of the bar, if one ends there.
+    fn blend(&mut self, n: usize, full: bool) {
+        // Without transparency in Windows there is nothing to blur, and the glass is plain as well.
+        let wanted = self.st.cfg.bar.soft_edge && self.st.look.transparency && util::win11() && !full;
+        let s = &self.screens[n];
+        let on = wanted
+            && s.seam_area(&self.st).is_some_and(|a| {
+                let here = self.st.wins.iter().filter(|w| w.monitor == s.m.id && !w.minimized);
+                crate::overlay::meets(here.map(|w| (wins::maximised(w.hwnd), wins::reaches(w.hwnd, s.m.id, a))))
+            });
+        self.screens[n].blend(&self.st, self.motion, on);
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
     fn news(&self, full: bool) -> bool {
@@ -2139,6 +2158,15 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
+        }
+        if was.bar.soft_edge != now.bar.soft_edge {
+            self.reserve();
+            self.look_around();
+        }
+        let soft = |c: &Config| (c.bar.soft_size, c.bar.soft_strength, c.bar.soft_spill);
+        if soft(&was) != soft(&now) {
+            // At once: whoever moves the slider is looking at it.
+            self.blend_all();
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

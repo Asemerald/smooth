@@ -116,6 +116,14 @@ impl List<'_, '_, '_> {
         }
         Some(r)
     }
+    /// A slider from `from` to `to`, with the value in words.
+    fn measure(&mut self, title: &str, (from, to): (f32, f32), value: f32, words: &str, slide: Slide) {
+        if let Some(q) = self.row(title, "", 250.0) {
+            self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), (value - from) / (to - from), None, title, slide);
+            let color = self.ui.c.text;
+            self.ui.right(words, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+        }
+    }
     fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
         self.switch(title, sub, on, Act::Set(Rc::new(f)));
     }
@@ -255,7 +263,20 @@ fn rows(l: &mut List, p: Page) {
                 picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
             );
             match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+                Hide::Never => {
+                    l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
+                    if cfg.bar.reserve_space {
+                        l.toggle(tr("Soft edge"), tr("Maximised windows blend into the strip of the bar"), cfg.bar.soft_edge, |c| c.bar.soft_edge ^= true);
+                        if cfg.bar.soft_edge {
+                            let (size, strength) = (cfg.bar.soft_size, cfg.bar.soft_strength);
+                            l.measure(tr("Size of the soft edge"), (Bar::SOFT_SIZE_MIN, Bar::SOFT_SIZE_MAX), size, &format!("{} px", size as u32), Slide::SoftSize);
+                            let words = smooth_core::i18n::percent((strength * 100.0).round());
+                            l.measure(tr("Strength of the soft edge"), (Bar::SOFT_STRENGTH_MIN, 1.0), strength, &words, Slide::SoftStrength);
+                            let words = smooth_core::i18n::percent((cfg.bar.soft_spill * 100.0).round());
+                            l.measure(tr("Colours running into the bar"), (0.0, 1.0), cfg.bar.soft_spill, &words, Slide::SoftSpill);
+                        }
+                    }
+                }
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
@@ -271,14 +292,8 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
-            if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
-                let size = cfg.bar.icon_size;
-                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
-                let range = Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN;
-                l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
-                let color = l.ui.c.text;
-                l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
-            }
+            let size = cfg.bar.icon_size;
+            l.measure(tr("App icon size"), (Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX), size, &format!("{} px", size as u32), Slide::IconSize);
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {

@@ -10,22 +10,36 @@ use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 pub enum Value {
     F32(f32),
     U32(u32),
+    Bool(bool),
+    Matrix([f32; 20]),
 }
 
 #[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
 pub struct Effect {
     id: GUID,
     values: Vec<Value>,
-    source: IGraphicsEffectSource,
+    sources: Vec<IGraphicsEffectSource>,
 }
 
 impl Effect {
     pub fn saturation(source: IGraphicsEffectSource, amount: f32) -> IGraphicsEffect {
-        Effect { id: CLSID_D2D1Saturation, values: vec![Value::F32(amount)], source }.into()
+        Effect { id: CLSID_D2D1Saturation, values: vec![Value::F32(amount)], sources: vec![source] }.into()
     }
     pub fn blur(source: IGraphicsEffectSource, sigma: f32) -> IGraphicsEffect {
         // Deviation, optimisation (balanced), border (hard: no transparent edge creeping in).
-        Effect { id: CLSID_D2D1GaussianBlur, values: vec![Value::F32(sigma), Value::U32(1), Value::U32(1)], source }.into()
+        Effect { id: CLSID_D2D1GaussianBlur, values: vec![Value::F32(sigma), Value::U32(1), Value::U32(1)], sources: vec![source] }.into()
+    }
+    /// The same colours with nothing shining through, however thin they were.
+    pub fn solid(source: IGraphicsEffectSource) -> IGraphicsEffect {
+        // Five rows of four, for red, green, blue, opacity and what is added: the colours as they are, and an opacity of 1.
+        let mut m = [0.0; 20];
+        (m[0], m[5], m[10], m[19]) = (1.0, 1.0, 1.0, 1.0);
+        // Matrix, alpha (premultiplied: the colours are taken without it), clamp.
+        Effect { id: CLSID_D2D1ColorMatrix, values: vec![Value::Matrix(m), Value::U32(1), Value::Bool(true)], sources: vec![source] }.into()
+    }
+    /// `source`, as opaque as `mask` is.
+    pub fn masked(source: IGraphicsEffectSource, mask: IGraphicsEffectSource) -> IGraphicsEffect {
+        Effect { id: CLSID_D2D1AlphaMask, values: vec![], sources: vec![source, mask] }.into()
     }
 }
 
@@ -52,13 +66,15 @@ impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
         match self.values.get(i as usize) {
             Some(Value::F32(v)) => PropertyValue::CreateSingle(*v)?.cast(),
             Some(Value::U32(v)) => PropertyValue::CreateUInt32(*v)?.cast(),
+            Some(Value::Bool(v)) => PropertyValue::CreateBoolean(*v)?.cast(),
+            Some(Value::Matrix(m)) => PropertyValue::CreateSingleArray(m)?.cast(),
             None => Err(E_INVALIDARG.into()),
         }
     }
-    fn GetSource(&self, _: u32) -> Result<IGraphicsEffectSource> {
-        Ok(self.source.clone())
+    fn GetSource(&self, i: u32) -> Result<IGraphicsEffectSource> {
+        self.sources.get(i as usize).cloned().ok_or(E_INVALIDARG.into())
     }
     fn GetSourceCount(&self) -> Result<u32> {
-        Ok(1)
+        Ok(self.sources.len() as u32)
     }
 }

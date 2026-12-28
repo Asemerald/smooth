@@ -171,6 +171,12 @@ The bar reserves its strip as an ordinary app bar, so maximised windows end abov
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 
+Where a maximised window ends at that strip, two pictures would meet in a hard line. The *seam* (`compose/seam.rs`) lies below the
+islands, over that line: the live blur of what is behind the window, with a mask that is whole on the line and runs out into the
+window, as far as the settings say, and towards the edge of the screen. Over that lies the *spill*: the last part
+of the window alone, blurred until its colours come out over the line and run down into the strip. The compositor does not move or turn what is
+behind a window, but it does blur and mask it, so both follow the window live. The seam is only there while the first window from the front that touches the place is a maximised one.
+
 ## Hiding
 
 What a screen shows of the bar is one of four things (`Side` in `shell/overlay.rs`): all of it, only the pill, only a panel in the middle

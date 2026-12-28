@@ -551,6 +551,9 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::SoftSize => self.set(|c| c.bar.soft_size = (Bar::SOFT_SIZE_MIN + (Bar::SOFT_SIZE_MAX - Bar::SOFT_SIZE_MIN) * v).round()),
+            Slide::SoftStrength => self.set(|c| c.bar.soft_strength = Bar::SOFT_STRENGTH_MIN + (1.0 - Bar::SOFT_STRENGTH_MIN) * v),
+            Slide::SoftSpill => self.set(|c| c.bar.soft_spill = v),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
