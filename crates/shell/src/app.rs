@@ -1431,6 +1431,7 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        st.badges.retain(|h, _| owner.contains_key(h) || wins::exists(*h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
@@ -1968,6 +1969,18 @@ impl App {
                 drop(icons);
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
+            }
+            tray::Event::Badge { hwnd, image } => {
+                let was = self.st.badges.get(&hwnd).map(|b| &b.0);
+                // Some programs send the same one over and over.
+                if was == image.as_ref() {
+                    return;
+                }
+                match image.map(|p| (p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()))) {
+                    Some(b) => self.st.badges.insert(hwnd, b),
+                    None => self.st.badges.remove(&hwnd),
+                };
+                self.dirty |= topic::APPS;
             }
             tray::Event::Balloon { hwnd, title, body } => {
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();

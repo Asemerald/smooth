@@ -141,6 +141,8 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// With what the program put on it, like a number of messages.
+    Badged(Box<Drawn>, Rc<Bitmap>),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -149,6 +151,7 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Badged(a, x), Drawn::Badged(b, y)) => a == b && Rc::ptr_eq(x, y),
             _ => false,
         }
     }
@@ -400,8 +403,18 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// Where the badge of an app sits on its icon.
+pub fn badge_place(r: Rect) -> Rect {
+    let s = (r.h * 0.6).round();
+    rect(r.right() - s, r.y, s, s)
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
+        Drawn::Badged(under, b) => {
+            draw_sprite(p, c, under, r);
+            p.image_fit(b, badge_place(r), 1.0);
+        }
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),

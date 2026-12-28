@@ -214,6 +214,10 @@ passes it on unchanged, so Explorer stays up to date and takes over without a ga
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 
+The badges on app icons come the same way. A program finds the window that keeps the list of tasks through a property of the first
+`Shell_TrayWnd`. Ours names a window of its own, which reads `SetOverlayIcon` and passes everything on to Explorer's. A program looks for that window
+once and keeps it, so one that had already found Explorer's shows no badge until it is started again. When ours is gone, it finds Explorer's by itself.
+
 ## Limits and faces
 
 Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in

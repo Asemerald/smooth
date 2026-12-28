@@ -365,6 +365,8 @@ pub struct State {
     pub names: HashMap<String, String>,
     pub active: isize,
     pub attention: HashSet<isize>,
+    /// What programs put on the buttons of their windows. Kept while a window is hidden: it may come back.
+    pub badges: HashMap<isize, (Arc<os::image::Pixels>, Rc<Bitmap>)>,
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
@@ -456,6 +458,7 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
+            badges: Default::default(),
             agents: None,
             tasks: vec![],
             order: vec![],
@@ -639,6 +642,10 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
+    /// What an app has to show on its icon.
+    pub fn badge(&self, t: &Task) -> Option<Rc<Bitmap>> {
+        t.windows.iter().find_map(|w| self.badges.get(w)).map(|b| b.1.clone())
+    }
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {
         let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
@@ -667,6 +674,15 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_app_wears_the_badge_of_its_window() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let task = |windows: &[isize]| Task { id: "a".into(), windows: windows.to_vec(), pinned: true };
+        let p = Arc::new(os::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] });
+        st.badges.insert(11, (p.clone(), Bitmap::new(1, 1, p.bgra.clone())));
+        assert!(st.badge(&task(&[10, 11])).is_some(), "whichever of its windows has it");
+        assert!(st.badge(&task(&[10])).is_none() && st.badge(&task(&[])).is_none());
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

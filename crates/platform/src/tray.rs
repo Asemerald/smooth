@@ -71,6 +71,11 @@ pub enum Event {
         title: String,
         body: String,
     },
+    /// A program put a small picture on the button of its window, most often a number of messages, or took it away.
+    Badge {
+        hwnd: isize,
+        image: Option<std::sync::Arc<Pixels>>,
+    },
 }
 
 /// One request to add, change or remove an icon, as it travels between processes.
@@ -386,15 +391,60 @@ unsafe fn forward_appbar(w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
     LRESULT(out as isize)
 }
 
+/// What `ITaskbarList3::SetOverlayIcon` sends to the window that keeps the list of tasks: the window it is about, and the
+/// picture or nothing. Not documented by Microsoft; the notes of ManagedShell were the source.
+const SET_OVERLAY: u32 = WM_USER + 79;
+/// Our window for the list of tasks, and the one of Explorer it stands in front of.
+static TASKS: AtomicIsize = AtomicIsize::new(0);
+static REAL_TASKS: AtomicIsize = AtomicIsize::new(0);
+
+/// Reads the badges and passes everything on, so Explorer has them too when Smooth ends. Programs find Explorer's
+/// window by themselves once this one is gone.
+unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if m < WM_USER {
+            return DefWindowProcW(h, m, w, l);
+        }
+        if m == SET_OVERLAY {
+            // The picture is only there until this returns.
+            let image = (l.0 != 0).then(|| image::from_hicon(HICON(l.0 as _))).flatten().map(Into::into);
+            let post = HOST.with_borrow(|host| host.as_ref().map(|h| h.post.clone()));
+            if let Some(post) = post {
+                // Handles travel as 32 bits and are sign-extended.
+                post(Event::Badge { hwnd: w.0 as u32 as i32 as isize, image });
+            }
+        }
+        let real = hwnd(REAL_TASKS.load(Relaxed));
+        if real.is_invalid() {
+            return LRESULT(0);
+        }
+        // Progress is posted, and can come often. Nobody waits for the answer.
+        if InSendMessageEx(None) == ISMEX_NOSEND {
+            let _ = PostMessageW(Some(real), m, w, l);
+            return LRESULT(0);
+        }
+        let mut out = 0usize;
+        SendMessageTimeoutW(real, m, w, l, SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 1500, Some(&mut out));
+        LRESULT(out as isize)
+    }
+}
+
 /// Programs look on the first taskbar for the window that keeps the list of tasks. Without it `ITaskbarList` refuses to
-/// work at all, which some programs do not survive. Explorer still has one, and a new one whenever it starts again.
+/// work at all, which some programs do not survive. Explorer still has one, and a new one whenever it starts again. While
+/// it does, they get ours.
 unsafe fn lend_tasks(h: HWND) -> isize {
     const NAME: PCWSTR = w!("TaskbandHWND");
     unsafe {
         let bar = explorer();
         let real = bar.map(|e| GetPropW(e, NAME)).unwrap_or_default();
-        if real != GetPropW(h, NAME) {
-            let _ = if real.is_invalid() { RemovePropW(h, NAME).map(|_| ()) } else { SetPropW(h, NAME, Some(real)) };
+        REAL_TASKS.store(real.0 as isize, Relaxed);
+        let ours = match TASKS.load(Relaxed) {
+            0 => real,
+            _ if real.is_invalid() => real,
+            t => HANDLE(t as _),
+        };
+        if ours != GetPropW(h, NAME) {
+            let _ = if ours.is_invalid() { RemovePropW(h, NAME).map(|_| ()) } else { SetPropW(h, NAME, Some(ours)) };
         }
         bar.map_or(0, id)
     }
@@ -471,6 +521,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_DESTROY => {
                 let _ = RemovePropW(h, w!("TaskbandHWND"));
+                let tasks = TASKS.swap(0, Relaxed);
+                if tasks != 0 {
+                    let _ = DestroyWindow(hwnd(tasks));
+                }
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -496,6 +550,15 @@ pub fn start(post: Post<Event>) {
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
         // Programs running as administrator are allowed to talk to us, and so are the ones below.
         let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
+        let tasks = WNDCLASSW { lpfnWndProc: Some(tasks_proc), hInstance: hi.into(), lpszClassName: w!("SmoothTasks"), ..Default::default() };
+        RegisterClassW(&tasks);
+        if let Ok(t) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("SmoothTasks"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) {
+            // What `ITaskbarList` sends, all of it.
+            for m in WM_USER + 50..=WM_USER + 90 {
+                let _ = ChangeWindowMessageFilterEx(t, m, MSGFLT_ALLOW, None);
+            }
+            TASKS.store(id(t), Relaxed);
+        }
         let bar = lend_tasks(h);
         HOST.with_borrow_mut(|host| {
             if let Some(host) = host {
@@ -512,6 +575,7 @@ pub fn start(post: Post<Event>) {
         }
         WINDOW.store(0, Relaxed);
         let _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(hi.into()));
+        let _ = UnregisterClassW(w!("SmoothTasks"), Some(hi.into()));
     });
 }
 pub fn stop() {

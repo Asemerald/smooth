@@ -556,6 +556,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.active = 21;
     st.attention.insert(61);
+    st.badges.insert(41, sample_badge());
     st.switch = st.wins.iter().map(|w| w.hwnd).collect();
     st.selected = 1;
     let mut cover = vec![];
@@ -676,4 +677,18 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
+}
+
+/// A red dot with a one in it, as programs send them.
+fn sample_badge() -> (Arc<Pixels>, Rc<Bitmap>) {
+    let mut bgra = vec![];
+    for y in 0..32i32 {
+        for x in 0..32i32 {
+            let a = (16.0 - (x as f32 - 15.5).hypot(y as f32 - 15.5)).clamp(0.0, 1.0);
+            let one = (15..18).contains(&x) && (8..24).contains(&y);
+            bgra.extend(if one { [255; 4] } else { [66.0, 63.0, 242.0, 255.0].map(|v| (v * a) as u8) });
+        }
+    }
+    let p = Arc::new(Pixels { w: 32, h: 32, bgra });
+    (p.clone(), Bitmap::new(32, 32, p.bgra.clone()))
 }
